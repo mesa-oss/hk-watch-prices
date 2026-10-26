@@ -37,7 +37,7 @@ for _m in ("hk", "eu", "wdg", "usmoda"):
 
 st.set_page_config(
     page_title="Watch Prices",
-    layout="centered",
+    layout="wide",
     initial_sidebar_state="collapsed",
 )
 
@@ -330,9 +330,10 @@ def render_market_view(market: str) -> None:
     else:
         st.caption(f"{len(df):,} matches")
 
-    cols = ["Posted", "Ref", "Year", "N", "Metal", "Dial", price_col, "Description"]
+    cols = ["Posted", "Ref", "Year", "N", "Metal", "Dial", "Description"]
     if df["Quoted"].str.len().gt(0).any():
-        cols.insert(cols.index(price_col) + 1, "Quoted")
+        cols.append("Quoted")
+    cols.append(price_col)  # price stays the last column
     compact = df[cols]
     st.dataframe(
         compact,
@@ -348,7 +349,7 @@ def render_market_view(market: str) -> None:
             "Metal": st.column_config.TextColumn(width="small",
                 help="Case metal decoded from Rolex 6th digit"),
             "Dial": st.column_config.TextColumn(width="medium"),
-            "Description": st.column_config.TextColumn(width="large"),
+            "Description": st.column_config.TextColumn(width="medium"),
             price_col: st.column_config.NumberColumn(width="small", format="localized",
                 help=f"All prices in {ccy} so the column sorts correctly "
                      f"(USD/USDT ×7.8 → HKD). Click the header to sort."),
