@@ -504,7 +504,7 @@ _PRICE_TOKEN = re.compile(
     re.I,
 )
 _POST_MARKER = re.compile(
-    r"(?P<sep>\s*)(?:(?P<post>HK\$|US\$|U\$|HKD|USDT|USTD|UDST|USDR|USD|RMB|CNY|AED|HK"
+    r"(?P<sep>\s*)(?:\$\s*(?=USD))?(?:(?P<post>HK\$|US\$|U\$|HKD|USDT|USTD|UDST|USDR|USD|RMB|CNY|AED|HK"
     r"|元|人民币|人民幣)|(?P<postu>U)(?![a-z]))",
     re.I,
 )

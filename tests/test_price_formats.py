@@ -189,6 +189,10 @@ CASES = [
     ("4520V/210A-B128 Blue,2026-8,268K HKD", 268_000, None),
     ("      1190000 N6", 1_190_000, None),
 
+    # '$ USD' after the number is one USD marker, not a bare HKD '$'
+    ("Unpolished 2022 white tag 67.5k$ USD", None, 67_500),
+    ("7968/300R-001 new 2026 440,000$ USD", None, 440_000),
+    ("5711 $50,500", 50_500, None),
     # AED is converted to HKD; an explicit HKD/USDT price on the line wins
     ("Asking price 152k Aed", 322_848, None),
     ("447.000 AED", 949_428, None),
