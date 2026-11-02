@@ -4,10 +4,11 @@ Run: python3 tests/test_price_formats.py
 Each case is (line, expected_hkd, expected_usdt). None = must not be set.
 """
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-from parser import clean_text, extract_price  # noqa: E402
+from parser import clean_text, extract_price, parse_export  # noqa: E402
 
 CASES = [
     # --- plain, must keep working ---
@@ -188,6 +189,13 @@ CASES = [
     ("4520V/210A-B128 Blue,2026-8,268K HKD", 268_000, None),
     ("      1190000 N6", 1_190_000, None),
 
+    # AED is converted to HKD; an explicit HKD/USDT price on the line wins
+    ("Asking price 152k Aed", 322_848, None),
+    ("447.000 AED", 949_428, None),
+    ("*519500 Aed*", 1_103_418, None),
+    ("USDT 313k | AED 1.15m | HKD 2.44m", 2_440_000, 313_000),
+    ("AED 267,500 | HKD 565,000 | USDT 72,900", 565_000, 72_900),
+    ("239,000 AED 66,500 $$$", 507_636, None),
 ]
 
 # US / WDG markets: '$' means USD (dollar_is_usd=True)
@@ -215,6 +223,18 @@ def main() -> int:
             if (h, u) != (exp_h, exp_u):
                 bad += 1
                 print(f"FAIL  {line!r}\n      got hkd={h} usdt={u}  want hkd={exp_h} usdt={exp_u}")
+    # French exports put 'image absente' on the caption's line: keep the listing,
+    # drop the marker. A photo with no caption is still not a listing.
+    with tempfile.TemporaryDirectory() as d:
+        f = Path(d) / "chat.txt"
+        f.write_text(
+            "\u200e[02/11/2026 10:50:12] ~\u202fA: PP 5146P-001 2019y 280000HKD \u200eimage absente\n"
+            "\u200e[02/11/2026 10:50:13] ~\u202fB: \u200eimage absente\n", encoding="utf-8")
+        got = [(x.reference, x.price_hkd, x.raw_line) for x in parse_export(f).listings]
+        total += 1
+        if got != [("5146P-001", 280_000, "PP 5146P-001 2019y 280000HKD")]:
+            bad += 1
+            print(f"FAIL  photo caption: {got}")
     print(f"\n{total - bad}/{total} passed")
     return 1 if bad else 0
 

@@ -33,8 +33,11 @@ WTB_KEYWORDS = (
     "recherche", "cerco", "busco", "suche",   # FR, IT, ES, DE
 )
 
+# A photo post ends with this marker on the caption's own line, so it says
+# nothing about whether the message holds a listing. Strip it, don't skip.
+_MEDIA_MARKER = re.compile(r"[ \t]*(?:image|vidéo|audio|sticker) absente?[ \t]*$", re.I | re.M)
+
 SYSTEM_HINTS = (
-    "image absente", "vidéo absente", "audio absent", "sticker absent",
     "messages sont chiffrés", "en attente de ce message", "messages éphémères",
     "a ajouté", "a supprimé", "a créé ce groupe", "a utilisé un lien",
     "vous avez rejoint", "a changé",
@@ -474,13 +477,14 @@ def _extract_eur(line: str) -> int | None:
 
 
 RMB_TO_HKD = 1.09
+AED_TO_HKD = 2.124  # both pegged to USD: 7.8 / 3.6725
 
 # One price token: optional currency-before marker, a number in any of the
 # dealer formats, an optional multiplier suffix. Currency-after is checked
 # separately (_POST_MARKER) so a marker between two numbers can be claimed
 # by either side.
 _PRICE_TOKEN = re.compile(
-    r"(?:(?P<pre>HK\$|HKD|HK|US\$|U\$|USDT|USTD|UDST|USDR|USD|RMB|CNY|\$|¥|💰)"
+    r"(?:(?P<pre>HK\$|HKD|HK|US\$|U\$|USDT|USTD|UDST|USDR|USD|RMB|CNY|AED|\$|¥|💰)"
     r"(?P<presep>\s*[:：～~=]?\s*\$?\s*)"
     r"|(?<![0-9])(?<![0-9]\.))"
     r"(?P<num>(?:\d{1,3}|(?<![0-9],)(?!19\d\d|20[0-3]\d)\d{4})(?:,\d{3})+(?!\d)(?:\.\d+)?"
@@ -500,7 +504,7 @@ _PRICE_TOKEN = re.compile(
     re.I,
 )
 _POST_MARKER = re.compile(
-    r"(?P<sep>\s*)(?:(?P<post>HK\$|US\$|U\$|HKD|USDT|USTD|UDST|USDR|USD|RMB|CNY|HK"
+    r"(?P<sep>\s*)(?:(?P<post>HK\$|US\$|U\$|HKD|USDT|USTD|UDST|USDR|USD|RMB|CNY|AED|HK"
     r"|元|人民币|人民幣)|(?P<postu>U)(?![a-z]))",
     re.I,
 )
@@ -525,6 +529,8 @@ def _currency(marker: str | None) -> str | None:
         return "USD"
     if mk in ("RMB", "CNY", "¥", "元", "人民币", "人民幣"):
         return "RMB"
+    if mk == "AED":
+        return "AED"
     return "$"  # '$' or '💰' — HKD in HK lists, USD in US/WDG lists
 
 
@@ -613,6 +619,7 @@ def extract_price(line: str, *, dollar_is_usd: bool = False) -> tuple[int | None
     usdt = None
     hkd_weak = None  # from a bare '$'/'💰' marker; explicit HKD wins over it
     usdt_weak = None
+    aed = None  # already in HKD; an explicit HKD price on the same line wins
     bare_suffixed: list[int] = []
     consumed_marker_end = -1  # end index of a post-marker already used
 
@@ -709,9 +716,11 @@ def extract_price(line: str, *, dollar_is_usd: bool = False) -> tuple[int | None
             usdt = usdt if usdt is not None else amt
         elif cur == "RMB":
             hkd = hkd if hkd is not None else int(round(amt * RMB_TO_HKD))
+        elif cur == "AED":
+            aed = aed if aed is not None else int(round(amt * AED_TO_HKD))
 
     if hkd is None:
-        hkd = hkd_weak
+        hkd = aed if aed is not None else hkd_weak
     if usdt is None:
         usdt = usdt_weak
 
@@ -1229,6 +1238,7 @@ def parse_export(path: Path, *, dollar_is_usd: bool = False, since: str | None =
     for posted_at, seller, body in iter_messages(text):
         if since and posted_at < since:
             continue
+        body = _MEDIA_MARKER.sub("", body)
         if is_system_message(body):
             continue
         if not body.strip():
