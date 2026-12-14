@@ -233,7 +233,8 @@ def main() -> int:
         f = Path(d) / "chat.txt"
         f.write_text(
             "\u200e[02/11/2026 10:50:12] ~\u202fA: PP 5146P-001 2019y 280000HKD \u200eimage absente\n"
-            "\u200e[02/11/2026 10:50:13] ~\u202fB: \u200eimage absente\n", encoding="utf-8")
+            "\u200e[02/11/2026 10:50:13] ~\u202fB: \u200eimage absente\n"
+            "\u200e[02/11/2026 10:50:14] ~\u202fC: 2026new 1.35M Usdt\n", encoding="utf-8")
         got = [(x.reference, x.price_hkd, x.raw_line) for x in parse_export(f).listings]
         total += 1
         if got != [("5146P-001", 280_000, "PP 5146P-001 2019y 280000HKD")]:

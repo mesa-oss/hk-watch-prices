@@ -1044,6 +1044,9 @@ def extract_reference(line: str) -> str | None:
             # Reject pure 4-digit years (1990–2030)
             if re.fullmatch(r"(?:19[89]\d|20[0-3]\d)", ref):
                 continue
+            # Reject a year glued to a condition word ('2026new', '2025USED')
+            if re.fullmatch(r"(?:19[89]\d|20[0-3]\d)(?:NEW|USED|N)", ref):
+                continue
             # Reject leading-zero numerics
             if re.fullmatch(r"\d{5,7}", ref) and ref.startswith("0"):
                 continue
