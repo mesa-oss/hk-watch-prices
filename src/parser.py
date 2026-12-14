@@ -1031,6 +1031,7 @@ def extract_reference(line: str) -> str | None:
     # so it doesn't get captured as reference "2022Y".
     clean = re.sub(r"^[^\w\d]+", "", line)
     clean = re.sub(r"\b((?:19|20)\d{2})[Yy]\b", r"\1 ", clean)
+    clean = re.sub(r"\b(?:19|20)\d0'?s\b", " ", clean, flags=re.I)  # 'Circa: 1970s'
     price_start = _find_price_region_start(clean)
 
     best: tuple[int, int, str] | None = None  # (pattern_priority, position, ref)
@@ -1044,8 +1045,8 @@ def extract_reference(line: str) -> str | None:
             # Reject pure 4-digit years (1990–2030)
             if re.fullmatch(r"(?:19[89]\d|20[0-3]\d)", ref):
                 continue
-            # Reject a year glued to a condition word ('2026new', '2025USED')
-            if re.fullmatch(r"(?:19[89]\d|20[0-3]\d)(?:NEW|USED|N)", ref):
+            # Reject a year glued to a condition word ('2026new', '2023yr')
+            if re.fullmatch(r"(?:19[89]\d|20[0-3]\d)(?:NEW|USED|N|YR)", ref):
                 continue
             # Reject leading-zero numerics
             if re.fullmatch(r"\d{5,7}", ref) and ref.startswith("0"):
