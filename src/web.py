@@ -227,7 +227,9 @@ def render_market_view(market: str) -> None:
                             horizontal=True, key=f"fs_{market}")
         seller = f6.text_input("Seller", "", key=f"seller_{market}")
 
-        year_min, year_max = st.slider("Year made", 1990, 2030, (2010, 2026),
+        # US Moda has many vintage pieces: show every year by default there
+        y_lo, y_def = (1950, 1950) if market == "usmoda" else (1990, 2010)
+        year_min, year_max = st.slider("Year made", y_lo, 2030, (y_def, 2026),
                                        key=f"year_{market}")
 
     # Build SQL
