@@ -1017,13 +1017,16 @@ def render_top_deals() -> None:
 
 
 # ----- Top-level tabs: 🔥 Top Deals FIRST, then per-market, then Deal Finder -----
-# Only HK + Gaby's list for now. Top Deals, WDG, US Moda and Deal Finder are
-# hidden; render_top_deals / render_market_view / render_deal_finder still
-# exist — add them back here to show those tabs again.
-hk_tab, gaby_tab = st.tabs(["🇭🇰 HK", "🧾 Gaby's WTB"])
+# HK, US Moda (Moda Watch Club, Facebook) and Gaby's list. Top Deals, WDG and
+# Deal Finder are hidden; render_top_deals / render_market_view /
+# render_deal_finder still exist — add them back here to show those tabs again.
+hk_tab, us_tab, gaby_tab = st.tabs(["🇭🇰 HK", "🇺🇸 US Moda", "🧾 Gaby's WTB"])
 
 with hk_tab:
     render_market_view("hk")
+
+with us_tab:
+    render_market_view("usmoda")
 
 # ==========================================================================
 # Gaby's want-to-buy list (as he sent it)
