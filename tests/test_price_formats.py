@@ -242,6 +242,48 @@ def main() -> int:
         if got != [("5146P-001", 280_000, "PP 5146P-001 2019y 280000HKD")]:
             bad += 1
             print(f"FAIL  photo caption: {got}")
+    # Moda Watch Club (Facebook) posts: one listing per post, '$' = USD.
+    # Expected (reference, brand, price_usdt) for each post, in order.
+    fb_posts = [
+        ("Ro\nRef: m126334-0014\n\n2022y full set\n\n💰13420✈️🇺🇸 Shipped\n\n#rwb",
+         ("126334-0014", "Rolex", 13_420)),
+        ("JLC\nRef: Q3958420\n\n2020y full set\n\n49.4✖️29.9\n\n💰11050✈️🇺🇸 Shipped",
+         ("Q3958420", "Jaeger-LeCoultre", 11_050)),
+        ("JlC\nRef:  413252J\n\n2023y full set\n\n💰16390 ✈️🇺🇸 Shipped",
+         ("413252J", "Jaeger-LeCoultre", 16_390)),
+        ("Ap\nRef: 676210R.ZZ.DO80CA.01\n\n2012y full set\n\n💰23850✈️🇺🇸 Shipped",
+         ("676210R.ZZ.DO80CA.01", "Audemars Piguet", 23_850)),
+        ("Ref: 116503\n#rwb\n\n• Price: 1️⃣7️⃣7️⃣0️⃣0️⃣✈️\n• Serial: G93\n• Links: 11 links",
+         ("116503", "Rolex", 17_700)),
+        ("#rwb Carrtierr Santos Dumont WGSA0098 rose gold.\nMSRP is 2️⃣0️⃣6️⃣0️⃣0️⃣\n"
+         "Take it now for just: 1️⃣2️⃣9️⃣0️⃣0️⃣❗️",
+         ("WGSA0098", "Cartier", 12_900)),
+        ("Ref. 15210ST.OO.A056KB.01 | Box Paper\n\n💲17,200 + 🚢\n\nMSRP: 💰28,800 + tax",
+         ("15210ST.OO.A056KB.01", "Audemars Piguet", 17_200)),
+        ("Historiques 222 | Ref. 4200H/222J-B935 | Full Set\nMSRP: 86,500 USD.\n"
+         "The in-house 2455/2 is an ultra-thin\n💲6️⃣9️⃣,9️⃣9️⃣5️⃣ +✈️. Major CC add 3.99%\n"
+         "• Movement: 2455/2 (Manufacture)",
+         ("4200H/222J-B935", "Vacheron Constantin", 69_995)),
+        ("Rolex 126234 full set. Retail ready €10k", None),  # EUR, checked below
+    ]
+    with tempfile.TemporaryDirectory() as d:
+        for i, (body, want) in enumerate(fb_posts):
+            f = Path(d) / f"fb{i}.txt"
+            f.write_text(f"[21/12/2026 14:45:0{i}] Dealer: {body}\n", encoding="utf-8")
+            ls = parse_export(f, dollar_is_usd=True).listings
+            total += 1
+            if want is None:  # 'Retail ready' is a condition, not a retail price
+                ok = len(ls) == 1 and ls[0].price_eur == 10_000
+            else:
+                ok = len(ls) == 1 and (ls[0].reference, ls[0].brand, ls[0].price_usdt) == want
+            if not ok:
+                bad += 1
+                print(f"FAIL  FB post {body[:40]!r}\n      got {[(x.reference, x.brand, x.price_usdt, x.price_eur) for x in ls]}  want {want}")
+    # A lone keycap is a list bullet, not part of the number
+    total += 1
+    if clean_text("1️⃣ 127236 76,000 USD") != "1️⃣ 127236 76,000 USD":
+        bad += 1
+        print("FAIL  lone keycap bullet was rewritten")
     print(f"\n{total - bad}/{total} passed")
     return 1 if bad else 0
 

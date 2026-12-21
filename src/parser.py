@@ -99,9 +99,10 @@ REFERENCE_PATTERNS = [
     re.compile(r"\bRolex\s+(\d{5})\b(?![A-Za-z0-9])", re.I),
     re.compile(r"\bCartier\s+(\d{4})\b(?![A-Za-z0-9])", re.I),
     # Rolex: 126234, 126503, 116503, 336938, 277200, 116505-0001
-    re.compile(r"\b(1\d{5}[A-Z]{0,5}(?:-\d{4})?)\b", re.I),
-    re.compile(r"\b(2\d{5}[A-Z]{0,5}(?:-\d{4})?)\b", re.I),
-    re.compile(r"\b(3\d{5}[A-Z]{0,5})\b", re.I),
+    # An optional 'm' catalogue prefix is dropped: m126334-0014 → 126334-0014
+    re.compile(r"\b[mM]?(1\d{5}[A-Z]{0,5}(?:-\d{4})?)\b", re.I),
+    re.compile(r"\b[mM]?(2\d{5}[A-Z]{0,5}(?:-\d{4})?)\b", re.I),
+    re.compile(r"\b[mM]?(3\d{5}[A-Z]{0,5}(?:-\d{4})?)\b", re.I),
     # Richard Mille: RM055, RM 030, RM30-01, RM65-01, RM72-01
     re.compile(r"\b(RM\s?\d{2,3}(?:[- ]\d{2})?)\b", re.I),
     # Cartier WJTA0037 / W4PN0016 / W6920097 / WB520003 / W2020033
@@ -118,7 +119,15 @@ REFERENCE_PATTERNS = [
     re.compile(r"\b(Pam\d{5})\b", re.I),
     # Patek/AP/etc generic 4 digit (must have a letter or slash nearby — avoid grabbing prices)
     re.compile(r"\b(\d{4})(?=[A-Za-z/])"),
+    # Jaeger-LeCoultre Q-refs: Q3958420, Q9008180
+    re.compile(r"\b(Q\d{7})\b", re.I),
+    # Fallback: whatever follows an explicit 'Ref:' label, if it holds a digit
+    # (FB posts: 'Ref: 413252J', 'Ref: 676210R.ZZ.DO80CA.01').
+    re.compile(r"\bRef(?:erence)?\.?\s*(?:No\.?|#)?\s*:?\s*([A-Z0-9](?:[A-Z0-9./-]*[A-Z0-9])?)", re.I),
 ]
+
+# A ref picked up by the 'Ref:' fallback must contain a digit and be 4+ chars.
+_LABELLED_REF_IDX = len(REFERENCE_PATTERNS) - 1
 
 # Year-made hints. Be STRICT — hyphens count as alphanumeric so ref-internal
 # digits (e.g. "1954" in "3661B-1954-55A") aren't grabbed. But allow an
@@ -166,6 +175,16 @@ COLOR_PHRASES = [
 ]
 
 # Brand inference from reference patterns
+_HEADER_BRANDS = {
+    "PP": "Patek Philippe", "PATEK": "Patek Philippe",
+    "AP": "Audemars Piguet", "RO": "Rolex", "ROLEX": "Rolex",
+    "VC": "Vacheron Constantin", "JLC": "Jaeger-LeCoultre",
+    "RM": "Richard Mille", "CARTIER": "Cartier", "OMEGA": "Omega",
+    "TUDOR": "Tudor", "IWC": "IWC", "HUBLOT": "Hublot", "PANERAI": "Panerai",
+    "LANGE": "A. Lange & Söhne", "ALS": "A. Lange & Söhne", "BREGUET": "Breguet",
+}
+
+
 def infer_brand(reference: str, message_context: str = "") -> str | None:
     ref = reference.upper()
     ctx = message_context.upper()
@@ -200,6 +219,15 @@ def infer_brand(reference: str, message_context: str = "") -> str | None:
     # Rolex 6-digit (unambiguous)
     if re.match(r"^[123]\d{5}[A-Z]{0,5}(?:-\d{4})?$", ref):
         return "Rolex"
+    if re.match(r"^Q\d{7}$", ref):
+        return "Jaeger-LeCoultre"
+
+    # A short brand code alone on the message's first line (FB dealers: 'PP',
+    # 'Ro', 'Ap', 'JlC' above 'Ref: ...').
+    first = next((ln.strip() for ln in message_context.splitlines() if ln.strip()), "")
+    header = _HEADER_BRANDS.get(first.upper().strip(" .:-"))
+    if header:
+        return header
 
     # Message-context hints (group headers like "PP", "AP", "VC", etc.)
     # Highest signal first; tested in order.
@@ -234,6 +262,8 @@ def infer_brand(reference: str, message_context: str = "") -> str | None:
         ("TAG HEUER", "Tag Heuer"),
         ("TUDOR", "Tudor"),
         ("BVLGARI", "Bvlgari"),
+        ("JAEGER", "Jaeger-LeCoultre"),
+        ("REVERSO", "Jaeger-LeCoultre"),
         # Model names imply the brand — dealers often write only the
         # model + ref ("Daytona 116500", "Nautilus 5711") without the
         # brand word. Longer/more-specific patterns first.
@@ -733,6 +763,15 @@ def extract_price(line: str, *, dollar_is_usd: bool = False) -> tuple[int | None
                 hkd = amt
                 break
 
+    # Fallback 1b: a number right after a 'Price:' / 'Asking:' label, wherever
+    # it sits ('• Price: 17700✈️ • Serial: G93 • Links: 11 links').
+    if hkd is None and usdt is None and eur is None:
+        m = _LABELLED_PRICE.search(line)
+        if m:
+            amt = int(float(m.group(1).replace(",", "")) * (1000 if m.group(2) else 1))
+            if 1000 <= amt <= 50_000_000:
+                hkd = amt
+
     # Fallback 2: a 5-7 digit integer near the end of the line (likely an
     # un-suffixed HKD price like "168000 HKD" or "150,000")
     if hkd is None and usdt is None and eur is None:
@@ -749,6 +788,13 @@ def extract_price(line: str, *, dollar_is_usd: bool = False) -> tuple[int | None
     if dollar_is_usd and hkd is not None and usdt is None and not _HKD_WORD.search(line):
         hkd, usdt = None, hkd
     return hkd, usdt, eur, line
+
+
+_LABELLED_PRICE = re.compile(
+    r"\b(?:price|asking(?:\s+price)?)\s*[:：=]?\s*"
+    r"(\d{1,3}(?:,\d{3})+|\d{4,8}|\d{1,4}(?:\.\d+)?(?=\s?[kK]\b))\s?([kK]\b)?",
+    re.I,
+)
 
 
 def extract_condition(line: str) -> tuple[str | None, bool | None]:
@@ -1019,6 +1065,9 @@ def _find_price_region_start(line: str) -> int:
     return m.start() if m else len(line)
 
 
+_MOVEMENT_BEFORE = re.compile(r"\b(?:movement|calibre|caliber|cal\.?|kaliber|in-house)\s*(?:no\.?|number|#)?\s*:?\s*$", re.I)
+
+
 def extract_reference(line: str) -> str | None:
     """Find the most specific reference, preferring matches BEFORE the price.
 
@@ -1035,12 +1084,23 @@ def extract_reference(line: str) -> str | None:
     price_start = _find_price_region_start(clean)
 
     best: tuple[int, int, str] | None = None  # (pattern_priority, position, ref)
+    fallback: tuple[int, int, str] | None = None
     for pat_idx, pat in enumerate(REFERENCE_PATTERNS):
         for m in pat.finditer(clean):
             ref = m.group(1).upper()
             pos = m.start()
+            if pat_idx == _LABELLED_REF_IDX:
+                # Last resort only: used when no other pattern found a ref.
+                if len(ref) < 4 or not re.search(r"\d", ref):
+                    continue
+                if fallback is None or pos < fallback[0]:
+                    fallback = (pos, pat_idx, ref)
+                continue
             # Skip refs that appear inside the price region
             if pos >= price_start:
+                continue
+            # A movement number ('Movement: 2455/2', 'calibre 3235') is not a ref
+            if _MOVEMENT_BEFORE.search(clean[max(0, pos - 25):pos]):
                 continue
             # Reject pure 4-digit years (1990–2030)
             if re.fullmatch(r"(?:19[89]\d|20[0-3]\d)", ref):
@@ -1064,6 +1124,8 @@ def extract_reference(line: str) -> str | None:
                 # Strict "leftmost wins"; only on equal position prefer specific pattern
                 if cand[0] < best[0] or (cand[0] == best[0] and cand[1] < best[1]):
                     best = cand
+    if best is None:
+        best = fallback
     return best[2] if best else None
 
 
@@ -1112,6 +1174,12 @@ def extract_seller_phone(seller: str | None) -> str | None:
     return None
 
 
+_RETAIL_PRICE = re.compile(
+    r"\b(?:MSRP|RRP|retail(?!\s*ready)(?:\s+price)?|boutique\s+price)\b[^\d\n]{0,15}[\d][\d,\.]*\s*[kK]?",
+    re.I,
+)
+
+
 def parse_line(line: str, posted_at: str, seller: str, message_context: str, source_file: str, *, dollar_is_usd: bool = False) -> Listing | None:
     # Strip WhatsApp strikethrough (~text~) and HK$ → HKD
     line = line.replace("~", "").replace("HK$", "HKD ")
@@ -1124,6 +1192,8 @@ def parse_line(line: str, posted_at: str, seller: str, message_context: str, sou
     # bare-number fallback can't mistake the ref for a price. Fixes cases
     # like 'Rolex 124060' where 124060 was captured as HKD 124,060.
     line_for_price = re.sub(re.escape(ref), " " * len(ref), line, flags=re.IGNORECASE)
+    # 'MSRP is 20600 … take it for 12900': blank the retail figure.
+    line_for_price = _RETAIL_PRICE.sub(lambda m: " " * len(m.group(0)), line_for_price)
     hkd, usdt, eur, _ = extract_price(line_for_price, dollar_is_usd=dollar_is_usd)
     if hkd is None and usdt is None and eur is None:
         return None
@@ -1227,8 +1297,18 @@ class ParseResult:
 _INVISIBLE = re.compile("[\u00ad\u034f\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]")
 
 
+# A run of 2+ keycap digits is a number ('1️⃣7️⃣7️⃣0️⃣0️⃣', '4️⃣7️⃣,5️⃣9️⃣0️⃣'); a lone
+# keycap is a list bullet ('1️⃣ 127236 …') and is left alone.
+_KEYCAP_DIGIT = "[0-9]\ufe0f?\u20e3"
+_KEYCAP_RUN = re.compile(f"{_KEYCAP_DIGIT}(?:[,.]?{_KEYCAP_DIGIT})+")
+_KEYCAP = re.compile("([0-9])\ufe0f?\u20e3")
+
+
 def clean_text(text: str) -> str:
     import unicodedata
+    text = _KEYCAP_RUN.sub(lambda m: _KEYCAP.sub(r"\1", m.group(0)), text)
+    text = text.replace("\U0001F4B2", "$")  # 💲 heavy dollar sign = '$'
+
     return _INVISIBLE.sub("", unicodedata.normalize("NFKC", text))
 
 
