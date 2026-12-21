@@ -214,6 +214,11 @@ USD_CASES = [
     ("Case: 40mm Solid 18k Yellow Gold", None, None),
     ("16233 Serial E Black Diamond W&P (no box) 6,7k", None, 6_700),
     ("16014 year '83 W&P (no box) 5k", None, 5_000),
+    ("Daytona 126509, used 12/23, full set, 41. 5k + ship", None, 41_500),
+    ("RLX 126719BLRO - White Gold Pepsi w/Card 40,500 + label", None, 40_500),
+    ("Credit card 21,000 + shipping", None, 21_000),
+    ("BNIB 278273 green diamond jub 22,300 + 🏷️", None, 22_300),
+    ("Fully stickered 126710BLRO are going over 30k", None, 30_000),
 ]
 
 

@@ -106,7 +106,7 @@ REFERENCE_PATTERNS = [
     # Richard Mille: RM055, RM 030, RM30-01, RM65-01, RM72-01
     re.compile(r"\b(RM\s?\d{2,3}(?:[- ]\d{2})?)\b", re.I),
     # Cartier WJTA0037 / W4PN0016 / W6920097 / WB520003 / W2020033
-    re.compile(r"\b(W[A-Z0-9]{6,8})\b"),
+    re.compile(r"\b(W(?=[A-Z]*\d)[A-Z0-9]{6,8})\b"),
     # Cartier internal numeric: 31030425001004 (14 digits)
     re.compile(r"\b(\d{14})\b"),
     # Hermès short: H6951, H5696
@@ -212,7 +212,7 @@ def infer_brand(reference: str, message_context: str = "") -> str | None:
     # AP shorthand: 26240OR, 15510ST, 77450BC, 16202BA — distinctive 5-digit + 2 letters
     # (must come before context hints, since one message can mix brands)
     if re.match(
-        r"^(?:152|154|155|158|162|167|172|252|258|259|260|261|262|263|264|265|266|267|268|269|274|275|276|277|484|664|774|775)\d{2}[A-Z]{2}",
+        r"^(?:152|154|155|157|158|162|167|172|252|258|259|260|261|262|263|264|265|266|267|268|269|274|275|276|277|484|664|774|775)\d{2}[A-Z]{2}",
         ref,
     ):
         return "Audemars Piguet"
@@ -221,6 +221,9 @@ def infer_brand(reference: str, message_context: str = "") -> str | None:
         return "Rolex"
     if re.match(r"^Q\d{7}$", ref):
         return "Jaeger-LeCoultre"
+    # Older 5-digit Rolex with a bezel code: 16610LV, 16613LB, 16710BLRO
+    if re.match(r"^1\d{4}(?:LN|LV|LB|BLRO|BLNR|CHNR|GRNR|VTNR|TBR|RBR)$", ref):
+        return "Rolex"
 
     # A short brand code alone on the message's first line (FB dealers: 'PP',
     # 'Ro', 'Ap', 'JlC' above 'Ref: ...').
@@ -257,6 +260,7 @@ def infer_brand(reference: str, message_context: str = "") -> str | None:
         ("BREGUET", "Breguet"),
         ("PANERAI", "Panerai"),
         ("MOSER", "H. Moser"),
+        ("HMC ", "H. Moser"),
         ("PARMIGIANI", "Parmigiani"),
         ("ROGER DUBUIS", "Roger Dubuis"),
         ("TAG HEUER", "Tag Heuer"),
@@ -754,6 +758,15 @@ def extract_price(line: str, *, dollar_is_usd: bool = False) -> tuple[int | None
     if usdt is None:
         usdt = usdt_weak
 
+    # Fallback 0: US dealer idiom '40,500 + label', '21,000 + shipping',
+    # '14.8k plus lbl' — the number before '+ label' is the asking price.
+    if hkd is None and usdt is None and eur is None:
+        m = _PLUS_LABEL.search(line)
+        if m:
+            amt = int(round(float(m.group(1).replace(",", "")) * (1000 if m.group(2) else 1)))
+            if 1000 <= amt <= 50_000_000:
+                hkd = amt
+
     # Fallback 1: a bare `<num>k` / `<num>m` / `<num>w` with no currency word —
     # HKD by default in HK price lists ("ref Black 2024 720k"). Skipped when
     # EUR was captured so '€10.3k' isn't counted twice.
@@ -781,6 +794,9 @@ def extract_price(line: str, *, dollar_is_usd: bool = False) -> tuple[int | None
             if m.end() <= half:
                 continue  # don't slice the line: '5164G 1190000' must stay whole
             amt = int(m.group(1))
+            # In US posts an unmarked '126713' next to the ref is the ref again.
+            if dollar_is_usd and re.fullmatch(r"[123]\d{5}", m.group(1)):
+                continue
             if 5000 <= amt <= 50_000_000:
                 hkd = amt
                 break
@@ -790,6 +806,11 @@ def extract_price(line: str, *, dollar_is_usd: bool = False) -> tuple[int | None
     return hkd, usdt, eur, line
 
 
+_PLUS_LABEL = re.compile(
+    r"(?<![\d.,])(?<!\d\.\s)(\d{1,3}(?:,\d{3})+|\d{4,7}|\d{1,4}(?:\.\d+)?(?=\s?[kK]\b))\s?([kK]\b)?"
+    r"[\s*]*(?:\+|plus|&|and)[\s*]*(?:label|lbl|lab\b|shipping|ship|🏷|✈|🚢|🚀)",
+    re.I,
+)
 _LABELLED_PRICE = re.compile(
     r"\b(?:price|asking(?:\s+price)?)\s*[:：=]?\s*"
     r"(\d{1,3}(?:,\d{3})+|\d{4,8}|\d{1,4}(?:\.\d+)?(?=\s?[kK]\b))\s?([kK]\b)?",
@@ -1129,9 +1150,14 @@ def extract_reference(line: str) -> str | None:
     return best[2] if best else None
 
 
+_MARKET_TALK = re.compile(r"\b(?:are|is)\s+going\s+(?:over|for|at|above)\b|\bgoing rate\b", re.I)
+
+
 def is_listing_line(line: str) -> bool:
     """Heuristic: does this line look like a price listing?"""
     if not line.strip():
+        return False
+    if _MARKET_TALK.search(line):
         return False
     lo = line.lower()
     # Skip WTB
@@ -1304,10 +1330,14 @@ _KEYCAP_RUN = re.compile(f"{_KEYCAP_DIGIT}(?:[,.]?{_KEYCAP_DIGIT})+")
 _KEYCAP = re.compile("([0-9])\ufe0f?\u20e3")
 
 
+_BOLD_IN_NUMBER = re.compile(r"(?<=\d)\*+(?=[\d,.])|(?<=[\d,.])\*+(?=\d)")
+
+
 def clean_text(text: str) -> str:
     import unicodedata
     text = _KEYCAP_RUN.sub(lambda m: _KEYCAP.sub(r"\1", m.group(0)), text)
     text = text.replace("\U0001F4B2", "$")  # 💲 heavy dollar sign = '$'
+    text = _BOLD_IN_NUMBER.sub("", text)    # '21**,**000' → '21,000'
 
     return _INVISIBLE.sub("", unicodedata.normalize("NFKC", text))
 
@@ -1362,6 +1392,11 @@ def parse_export(path: Path, *, dollar_is_usd: bool = False, since: str | None =
             r = extract_reference(ln)
             if r:
                 all_refs.add(r.upper())
+        if dollar_is_usd and len(all_refs) > 1:
+            # One watch written two ways in a post ('126719BLRO' … 'Reference:
+            # 126719 BLRO'): a bare-digit ref that starts a fuller ref is the same.
+            all_refs = {r for r in all_refs
+                        if not (r.isdigit() and any(o != r and o.startswith(r) for o in all_refs))}
         if len(all_refs) == 1:
             combined = " ".join(keep_lines)
             # WTB check on the FULL body — the first-line filter above only
