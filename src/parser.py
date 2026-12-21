@@ -1439,6 +1439,64 @@ def parse_fb_post(body: str, posted_at: str, seller: str, source_file: str) -> L
     )
 
 
+# US dealers write card dates month-first: 'Fresh 12/17', 'Dated 12/23',
+# '6/26 date', 'Box and Papers 11/26', '11/2026'. (HK writes yy/mm.)
+_US_MM_YY = re.compile(r"(?<![\d/.$])(0?[1-9]|1[0-2])\s?/\s?((?:19|20)\d{2}|\d{2})(?![\d/%])")
+_US_YEAR = re.compile(r"(?<![\d$.,#/-])(19[5-9]\d|20[0-2]\d)(?:s\b)?(?![\d,.%])")
+
+
+def _us_card_date(text: str) -> tuple[int | None, int | None]:
+    for m in _US_MM_YY.finditer(text):
+        yy = m.group(2)
+        year = int(yy) if len(yy) == 4 else 2000 + int(yy)
+        if 2000 <= year <= 2026:
+            return year, int(m.group(1))
+    return None, None
+
+
+def _us_fill_dates(listings: list, body: str) -> None:
+    """Fill missing year/month on US posts from the whole post, not just the
+    price line. Only when the post is about one watch, so a date can't be
+    pinned on the wrong piece of a stock list."""
+    if len(listings) != 1:
+        return
+    l = listings[0]
+    text = " ".join(body.split())
+    # not the watch's date: shop founding year, warranty end, service date
+    text = re.sub(r"\b(?:since|est\.?|established|founded|in business)\s+(?:in\s+)?\d{4}"
+                  r"|\b(?:warranty|guarantee|valid)\s+(?:through|until|till|to|thru|expires?)\s+(?:\w+\s+)?\d{4}"
+                  r"|\b(?:service[d]?|rsc)\s*\(?\s*(?:in\s+|on\s+|card\s+)?(?:\w+\s+)?\d{4}\)?",
+                  " ", text, flags=re.I)
+    text = re.sub(r"\b\d{4}\s+(?:rsc|service|serviced)\b|\bservice\s+(?:card\s+|paper\s+)?(?:from|dated|in)\s+\d{4}|\b(?:discontinued|launched|introduced|released)\b[^.]{0,20}?\d{4}",
+                  " ", text, flags=re.I)
+    # a year the first pass read from one of those masked phrases is wrong
+    if l.year_made is not None and str(l.year_made) not in text \
+            and f"/{str(l.year_made)[2:]}" not in text:
+        l.year_made, l.month_made = None, None
+    if l.year_made is not None and l.year_made > 2026:
+        l.year_made, l.month_made = None, None  # a future date is a warranty end
+    m = re.search(r"\bYear\s*[:\-]\s*((?:19|20)\d{2})\b", text, re.I)
+    if m:  # 'Year: 2006/2007' is the seller's own answer: it wins
+        if l.year_made != int(m.group(1)):
+            l.year_made, l.month_made = int(m.group(1)), None
+    if l.year_made is None:
+        y, m = _us_card_date(text)
+        if y is None:
+            y2, m2 = extract_year_month(text)
+            if y2 and 1950 <= y2 <= 2026:
+                y, m = y2, m2
+        if y is None:
+            ym = _US_YEAR.search(text)
+            if ym:
+                y = int(ym.group(1))
+        if y is not None:
+            l.year_made, l.month_made = y, m
+    elif l.month_made is None:
+        y, m = _us_card_date(text)
+        if y == l.year_made:
+            l.month_made = m
+
+
 _NOT_FOR_SALE = re.compile(
     r"ref(?:erence)?\.? ?checks?\b|check on myself|vouch|\bwtb\b|looking for|\biso\b|"
     r"auction|no reserve|top \d bids|\bsold\b|\$old\b|\bbids?\b",
@@ -1463,6 +1521,7 @@ def parse_export(path: Path, *, dollar_is_usd: bool = False, since: str | None =
             if fb:
                 result.listings.append(fb)
         if dollar_is_usd:
+            _us_fill_dates(result.listings[before:], body)
             for l in result.listings[before:]:
                 # older 5-digit Rolex (16710, 16520, 69178) have no shape rule
                 if l.brand is None and re.fullmatch(r"1[4-9]\d{3}|[67]\d{4}|1665|1601|1675|5513", l.reference or ""):
