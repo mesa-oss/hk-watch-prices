@@ -269,15 +269,26 @@ def main() -> int:
          "The in-house 2455/2 is an ultra-thin\n💲6️⃣9️⃣,9️⃣9️⃣5️⃣ +✈️. Major CC add 3.99%\n"
          "• Movement: 2455/2 (Manufacture)",
          ("4200H/222J-B935", "Vacheron Constantin", 69_995)),
+        ("#TMC a 1665 Sea Dw3ller.\nRef: 1665\nSerial: 5.7M (circa 1979)\nPrice: 11,750 \nShipping: CONUS",
+         ("1665", "Rolex", 11_750)),
+        ("Will Tamol #rwb\n13.5 + 🏷️ - Rlx 116710BLNR 2017, 40mm, 11 Links", ("116710BLNR", "Rolex", 13_500)),
+        ("#RWB\n126500 / 126500LN\n11/2026 Unw0rn\n34,5 USD + label", ("126500LN", "Rolex", 34_500)),
+        ("Watch: AP Royal Oak Offshore Alinghi 26020ST\nContents: Watch Only\n 14.5 Plus shipping",
+         ("26020ST", "Audemars Piguet", 14_500)),
+        ("126500 black d8tona\n6/26 date\n27.250 and a label", ("126500", "Rolex", 27_250)),
+        ("AP Spider-man\nTourbillon limited edition\n$200k + label\nwire first", ("", "Audemars Piguet", 200_000)),
+        ("Ref check on myself for sub 25k\nThanks in advance", "none"),
         ("Rolex 126234 full set. Retail ready €10k", None),  # EUR, checked below
     ]
     with tempfile.TemporaryDirectory() as d:
         for i, (body, want) in enumerate(fb_posts):
             f = Path(d) / f"fb{i}.txt"
-            f.write_text(f"[21/12/2026 14:45:0{i}] Dealer: {body}\n", encoding="utf-8")
+            f.write_text(f"[21/12/2026 14:45:{i:02d}] Dealer: {body}\n", encoding="utf-8")
             ls = parse_export(f, dollar_is_usd=True).listings
             total += 1
-            if want is None:  # 'Retail ready' is a condition, not a retail price
+            if want == "none":  # not a sale
+                ok = not ls
+            elif want is None:  # 'Retail ready' is a condition, not a retail price
                 ok = len(ls) == 1 and ls[0].price_eur == 10_000
             else:
                 ok = len(ls) == 1 and (ls[0].reference, ls[0].brand, ls[0].price_usdt) == want

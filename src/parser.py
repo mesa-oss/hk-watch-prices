@@ -221,6 +221,8 @@ def infer_brand(reference: str, message_context: str = "") -> str | None:
         return "Rolex"
     if re.match(r"^Q\d{7}$", ref):
         return "Jaeger-LeCoultre"
+    if re.match(r"^\d{4}-\d{4}$", ref):
+        return "H. Moser"  # 6500-1201, 3200-1217, 1202-1200
     # Older 5-digit Rolex with a bezel code: 16610LV, 16613LB, 16710BLRO
     if re.match(r"^1\d{4}(?:LN|LV|LB|BLRO|BLNR|CHNR|GRNR|VTNR|TBR|RBR)$", ref):
         return "Rolex"
@@ -1127,7 +1129,7 @@ def extract_reference(line: str) -> str | None:
             if re.fullmatch(r"(?:19[89]\d|20[0-3]\d)", ref):
                 continue
             # Reject a year glued to a condition word ('2026new', '2023yr')
-            if re.fullmatch(r"(?:19[89]\d|20[0-3]\d)(?:NEW|USED|N|YR)", ref):
+            if re.fullmatch(r"(?:19[89]\d|20[0-3]\d)(?:NEW|USED|N|YR|S)", ref):
                 continue
             # Reject leading-zero numerics
             if re.fullmatch(r"\d{5,7}", ref) and ref.startswith("0"):
@@ -1220,6 +1222,9 @@ def parse_line(line: str, posted_at: str, seller: str, message_context: str, sou
     line_for_price = re.sub(re.escape(ref), " " * len(ref), line, flags=re.IGNORECASE)
     # 'MSRP is 20600 … take it for 12900': blank the retail figure.
     line_for_price = _RETAIL_PRICE.sub(lambda m: " " * len(m.group(0)), line_for_price)
+    # 'Serial: 5.7M' is a serial range, not 5.7 million
+    line_for_price = re.sub(r"\bserial\s*(?:no\.?|number)?\s*[:#]\s*[\w.]+", lambda m: " " * len(m.group(0)),
+                            line_for_price, flags=re.I)
     hkd, usdt, eur, _ = extract_price(line_for_price, dollar_is_usd=dollar_is_usd)
     if hkd is None and usdt is None and eur is None:
         return None
@@ -1342,6 +1347,105 @@ def clean_text(text: str) -> str:
     return _INVISIBLE.sub("", unicodedata.normalize("NFKC", text))
 
 
+# ---------------------------------------------------------------------------
+# Safety net for US Facebook posts (one watch per post). Used only when the
+# regular passes found nothing in a post, so no priced deal is dropped.
+# ---------------------------------------------------------------------------
+_FB_NUM = r"(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{4,7}|\d{1,3}(?:[.,]\d{1,3})?)\s?([kK]\b)?"
+_FB_TAIL = r"(?:\s*(?:USD|\$))?[\s*]*(?:\+|plus|and|&|➕)[\s*]*(?:a\s+)?(?:label|lbl|lab\b|l\b|shipping|ship\b|🏷|✈|🚀|🚢|📦)"
+_FB_PRICE_RULES = [
+    # 1. '13.5 + 🏷️', '34,5 USD + label', '360+Shipping', '$12.5 PLUS LABEL'
+    (re.compile(r"(?<![\d.,/])\$?\s?" + _FB_NUM + _FB_TAIL, re.I), True),
+    # 2. 'PRICE VIA WIRE 38,950', 'Offered at 32,750', 'Asking 39,500', 'Price: 53k'
+    (re.compile(r"\b(?:price|asking|offered at|available at|now|selling)\b[^\d\n]{0,15}?\$?\s?" + _FB_NUM, re.I), True),
+    # 3. '38,950 SHIPPED', '33500 SHIPPED OBO', '22.5 #rwb' at a line end
+    (re.compile(r"(?<![\d.,/])\$?" + _FB_NUM + r"\s*(?:shipped|obo|firm|\+\s*✈|delivered|#(?:rwb|mda|tmc)\b)", re.I), True),
+    # 4. '$27,200', '27,200$', '67,997 USD', '💰21.5'
+    (re.compile(r"(?:\$|💰)\s?" + _FB_NUM, re.I), False),
+    (re.compile(r"(?<![\d.,/])" + _FB_NUM + r"\s?(?:\$|USD\b)", re.I), False),
+]
+
+
+def _fb_amount(num: str, k: str | None, scale_small: bool) -> int | None:
+    if re.fullmatch(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?", num):
+        val = float(num.replace(",", ""))
+    else:
+        val = float(num.replace(",", "."))  # '34,5' = 34.5 (European decimal)
+    if k:
+        val *= 1000
+    elif val < 1000 and (scale_small or "." in num or "," in num):
+        val *= 1000  # US dealers drop the k: '13.5 + label' = 13,500
+    val = int(round(val))
+    return val if 1000 <= val <= 5_000_000 else None
+
+
+def parse_fb_post(body: str, posted_at: str, seller: str, source_file: str) -> Listing | None:
+    text = _RETAIL_PRICE.sub(" ", body)
+    text = re.sub(r"\b(?:CC|credit card|card fee|cc fee)[^\n]{0,25}?\d+(?:\.\d+)?\s?%", " ", text, flags=re.I)
+    text = re.sub(r"\badd\s+\$?\d+[^\n]{0,30}", " ", text, flags=re.I)  # 'add $85 for ship'
+    price = None
+    for rx, scale_small in _FB_PRICE_RULES:
+        for m in rx.finditer(text):
+            # skip years, dates and sizes
+            if re.fullmatch(r"(?:19|20)\d{2}", m.group(1)):
+                continue
+            price = _fb_amount(m.group(1), m.group(2), scale_small)
+            if price:
+                break
+        if price:
+            break
+    if not price:
+        return None
+    lines = [ln.strip() for ln in body.splitlines() if ln.strip()]
+    ref = None
+    for ln in lines:
+        ref = extract_reference(ln)
+        if ref:
+            break
+    if not ref:
+        head = "\n".join(lines[:4])
+        m = re.search(r"\b(?:ref\.?|reference)\s*[:#]?\s*([1-9]\d{4})\b", body, re.I) \
+            or re.search(r"(?<![\d$.,])\b(\d{4}-\d{4})\b", head) \
+            or re.search(r"(?<![\d$.,])\b([1-9]\d{4})\b(?![.,]\d)(?!\s*(?:\+|plus|usd|\$))", head, re.I)
+        ref = m.group(1) if m else ""
+    if ref.isdigit():  # '126500 / 126500LN' → keep the fuller form
+        m = re.search(rf"\b{ref}([A-Z]{{2,5}})\b", body.upper())
+        if m and not m.group(1).startswith(("MM", "USD", "K")):
+            ref += m.group(1)
+    title = next((ln for ln in lines if not re.fullmatch(r"(?:#\w+\s*)+", ln)), "")
+    one = " ".join(lines)
+    year, month = extract_year_month(one)
+    condition, full_set = extract_condition(one)
+    brand = infer_brand(ref, body) if ref else infer_brand("", body)
+    # 5-digit Rolex refs fall through to the 4-digit Patek guess: undo it
+    if brand == "Patek Philippe" and re.fullmatch(r"[1-9]\d{4}", ref or "") \
+            and not re.search(r"patek|\bPP\b|nautilus|aquanaut|calatrava", body, re.I):
+        brand = None
+    if brand is None and re.search(r"\b(?:RLX|R[0o]L[3e]X|RX)\b|president|\b1908\b|day-?date|d@y-?d@te", body, re.I):
+        brand = "Rolex"
+    if brand is None and re.fullmatch(r"1[4-9]\d{3}|[67]\d{4}", ref or ""):
+        brand = "Rolex"  # 16713, 16520, 69178, 18239
+    if brand is None and re.search(r"\bAP\b|AyeePee|Ay Pea|R[0o]{2}\b", body):
+        brand = "Audemars Piguet"
+    metal, _ = decode_rolex_ref(ref, brand) if ref else (None, None)
+    return Listing(
+        posted_at=posted_at, seller=seller, brand=brand, reference=ref,
+        dial_color=extract_color(title), year_made=year, month_made=month,
+        condition=condition, price_hkd=None, price_usdt=price, full_set=full_set,
+        raw_line=one[:1500], raw_message="", source_file=source_file,
+        confidence="fb", clean_line=strip_emojis(one)[:600],
+        dial_details=extract_dial_details(title), metal=metal,
+        nickname=extract_nickname(one), price_eur=None, seller_phone=None,
+    )
+
+
+_NOT_FOR_SALE = re.compile(
+    r"ref(?:erence)?\.? ?checks?\b|check on myself|vouch|\bwtb\b|looking for|\biso\b|"
+    r"auction|no reserve|top \d bids|\bsold\b|\$old\b|\bbids?\b",
+    re.I,
+)
+
+
 def parse_export(path: Path, *, dollar_is_usd: bool = False, since: str | None = None) -> ParseResult:
     """since: ISO date/datetime; messages posted before it are skipped
     (exports always contain the whole chat history)."""
@@ -1352,15 +1456,32 @@ def parse_export(path: Path, *, dollar_is_usd: bool = False, since: str | None =
     for posted_at, seller, body in iter_messages(text):
         if since and posted_at < since:
             continue
+        before = len(result.listings)
+        _parse_one_message(result, posted_at, seller, body, source_file, dollar_is_usd)
+        if dollar_is_usd and len(result.listings) == before and not _NOT_FOR_SALE.search(body):
+            fb = parse_fb_post(_MEDIA_MARKER.sub("", body), posted_at, seller or "", source_file)
+            if fb:
+                result.listings.append(fb)
+        if dollar_is_usd:
+            for l in result.listings[before:]:
+                # older 5-digit Rolex (16710, 16520, 69178) have no shape rule
+                if l.brand is None and re.fullmatch(r"1[4-9]\d{3}|[67]\d{4}|1665|1601|1675|5513", l.reference or ""):
+                    l.brand = "Rolex"
+    return result
+
+
+def _parse_one_message(result: "ParseResult", posted_at: str, seller: str, body: str,
+                       source_file: str, dollar_is_usd: bool) -> None:
+    if True:
         body = _MEDIA_MARKER.sub("", body)
         if is_system_message(body):
-            continue
+            return
         if not body.strip():
-            continue
+            return
         # Skip pure WTB messages (the whole message starts with looking-for)
         first_line_lo = body.strip().splitlines()[0].lower() if body.strip() else ""
         if any(kw in first_line_lo for kw in ("looking for", "wtb", "[wtb]", "looking")):
-            continue
+            return
         # ---- Whole-message pre-pass ----
         # WhatsApp Web-scraped messages (WDG format) put the ref and price
         # on separate lines with blank lines and junk (SKU, URL, "104 Ko")
@@ -1405,12 +1526,12 @@ def parse_export(path: Path, *, dollar_is_usd: bool = False, since: str | None =
             # down.
             combined_lo = combined.lower()
             if any(kw in combined_lo for kw in WTB_KEYWORDS):
-                continue
+                return
             listing = parse_line(combined, posted_at, seller or "", body, source_file, dollar_is_usd=dollar_is_usd)
             if listing:
                 listing.raw_line = combined
                 result.listings.append(listing)
-                continue
+                return
 
         # ---- Line-by-line pass (dense dealer stock lists) ----
         lines = [ln.strip() for ln in body.splitlines()]
@@ -1457,7 +1578,6 @@ def parse_export(path: Path, *, dollar_is_usd: bool = False, since: str | None =
                     "message_context": body[:500],
                     "source_file": source_file,
                 })
-    return result
 
 
 if __name__ == "__main__":
