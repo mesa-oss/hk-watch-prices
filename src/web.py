@@ -331,6 +331,10 @@ def render_market_view(market: str) -> None:
         st.caption(f"{len(df):,} matches")
 
     cols = ["Posted", "Ref", "Year", "N", "Metal", "Dial", "Description"]
+    if market == "usmoda":
+        # Facebook name of the poster, so you know who to message
+        df["Seller"] = df["seller"].fillna("")
+        cols.insert(1, "Seller")
     if df["Quoted"].str.len().gt(0).any():
         cols.append("Quoted")
     cols.append(price_col)  # price stays the last column
@@ -343,6 +347,8 @@ def render_market_view(market: str) -> None:
         column_config={
             "Posted": st.column_config.TextColumn(width="small",
                 help="When the listing was posted (MM-DD HH:MM)"),
+            "Seller": st.column_config.TextColumn(width="medium",
+                help="Facebook name of the dealer who posted it"),
             "Ref": st.column_config.TextColumn(width="small"),
             "Year": st.column_config.TextColumn(width="small"),
             "N": st.column_config.TextColumn(width="small", help="Newly-delivered month"),
